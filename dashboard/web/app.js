@@ -10,6 +10,9 @@ const state = {
   selectedFactorSeries: null,
   factorChartMode: "relative",
   selectedEnhancedIndex: null,
+  selectedBankGroup: null,
+  bankChartMetric: "pb",
+  bankRange: "2014",
 };
 
 const metricLabels = {
@@ -354,6 +357,7 @@ function renderAll() {
   $("#standard-dashboard").hidden = false;
   $("#factor-dashboard").hidden = true;
   $("#enhanced-dashboard").hidden = true;
+  $("#bank-dashboard").hidden = true;
   renderHeader();
   renderRankControls();
   renderRanking();
@@ -389,6 +393,7 @@ function renderFactorDashboard() {
   $("#standard-dashboard").hidden = true;
   $("#factor-dashboard").hidden = false;
   $("#enhanced-dashboard").hidden = true;
+  $("#bank-dashboard").hidden = true;
   $$("[data-view]").forEach((button) => button.setAttribute("aria-selected", String(button.dataset.view === "factor")));
   $("#as-of").textContent = data?.asOf || "--";
   $("#footer-source").textContent = `数据源：${data?.source || "--"}`;
@@ -682,6 +687,7 @@ function renderEnhancedDashboard() {
   $("#standard-dashboard").hidden = true;
   $("#factor-dashboard").hidden = true;
   $("#enhanced-dashboard").hidden = false;
+  $("#bank-dashboard").hidden = true;
   $$("[data-view]").forEach((button) => button.setAttribute("aria-selected", String(button.dataset.view === "enhanced")));
   $("#as-of").textContent = data?.asOf || "--";
   $("#footer-source").textContent = `数据源：${data?.source || "--"}`;
@@ -703,12 +709,240 @@ function renderEnhancedDashboard() {
   renderEnhancedWatchTable(group);
 }
 
+
+const bankChartOptions = [
+  ["pb", "PB", "pbThreshold"],
+  ["pbRoe", "PB÷ROE", "pbRoeThreshold"],
+  ["spread", "股息率−10Y 利差", "spreadThreshold"],
+  ["dy", "股息率", null],
+  ["roe", "TTM ROE", null],
+];
+
+function pctNumber(value, digits = 1) {
+  return Number.isFinite(value) ? `${(value * 100).toFixed(digits)}%` : "--";
+}
+
+function ppValue(value) {
+  return Number.isFinite(value) ? `${value.toFixed(2)}pp` : "--";
+}
+
+function bankData() {
+  return state.dashboard.bank;
+}
+
+function currentBankGroup() {
+  const data = bankData();
+  return data.groups.find((group) => group.id === state.selectedBankGroup) || data.groups[0];
+}
+
+function pp(value) {
+  return Number.isFinite(value) ? `${value > 0 ? "+" : ""}${(value * 100).toFixed(2)}pp` : "--";
+}
+
+function bankBadges(group) {
+  if (!group.flags.length) return '<span class="bank-badge none">未触发</span>';
+  return group.flags.map((flag) => `<span class="bank-badge ${flag.level}" title="${flag.note}">${flag.label}</span>`).join("");
+}
+
+function pctTrack(value, high = false) {
+  if (!Number.isFinite(value)) return "";
+  return `<span class="bank-pct-track${high ? " is-high" : ""}"><span class="bank-pct-dot" style="left:${Math.max(0, Math.min(100, value * 100))}%"></span></span>`;
+}
+
+function renderBankDashboard() {
+  const data = bankData();
+  $("#standard-dashboard").hidden = true;
+  $("#factor-dashboard").hidden = true;
+  $("#enhanced-dashboard").hidden = true;
+  $("#bank-dashboard").hidden = false;
+  $$("[data-view]").forEach((button) => button.setAttribute("aria-selected", String(button.dataset.view === "bank")));
+  $("#as-of").textContent = data?.asOf || "--";
+  $("#footer-source").textContent = `数据源：${data?.source || "--"}`;
+  $("#bank-asof").textContent = data?.asOf || "--";
+  $("#bank-source").textContent = `数据源 · ${data?.source || "--"}`;
+  $("#bank-methodology").textContent = data?.methodology || "--";
+  if (!data || !Array.isArray(data.groups) || !data.groups.length) {
+    $("#bank-title").textContent = "银行估值数据尚未生成";
+    return;
+  }
+  if (!data.groups.some((group) => group.id === state.selectedBankGroup)) state.selectedBankGroup = data.groups[0].id;
+  renderBankCards();
+  renderBankDetail();
+  renderBankCompare();
+}
+
+function renderBankCards() {
+  const container = $("#bank-cards");
+  container.innerHTML = "";
+  bankData().groups.forEach((group) => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `factor-card${group.id === state.selectedBankGroup ? " is-selected" : ""}`;
+    card.innerHTML = `
+      <span class="factor-card-top"><span><span class="factor-card-category">${group.code} · ${group.members} 家</span><h3>${group.name}</h3></span><span class="factor-card-label">PB</span></span>
+      <strong class="factor-card-value">${number(group.pb)}</strong>
+      <span class="bank-pct"><span class="factor-card-note">PB 分位 ${percentile(group.pbPercentile)}</span>${pctTrack(group.pbPercentile)}</span>
+      <span class="bank-pct"><span class="factor-card-note">PB÷ROE 分位 ${percentile(group.pbRoePercentile)}</span>${pctTrack(group.pbRoePercentile)}</span>
+      <span class="bank-pct"><span class="factor-card-note">利差 ${ppValue(group.spread)} · 分位 ${percentile(group.spreadPercentile)}</span>${pctTrack(group.spreadPercentile, true)}</span>
+      <span class="bank-card-badges">${bankBadges(group)}</span>
+    `;
+    card.addEventListener("click", () => {
+      state.selectedBankGroup = group.id;
+      renderBankCards();
+      renderBankDetail();
+      renderBankCompare();
+    });
+    container.appendChild(card);
+  });
+}
+
+function renderBankDetail() {
+  const group = currentBankGroup();
+  $("#bank-detail-code").textContent = `申万二级 ${group.code} · 当前成分 ${group.members} 家`;
+  $("#bank-detail-title").textContent = group.name;
+  $("#bank-detail-drivers").textContent = `主要驱动：${group.drivers}`;
+  $("#bank-coverage").textContent = `可比历史 ${group.coverageStart} 起（≥3 家成分）`;
+  $("#bank-flags").innerHTML = group.flags.length
+    ? group.flags.map((flag) => `<div class="bank-flag"><span class="bank-badge ${flag.level}">${flag.label}</span><span>${flag.note}</span></div>`).join("")
+    : '<div class="bank-flag"><span class="bank-badge none">未触发</span><span>PB 与 PB÷ROE 都不在历史最低 20%，利差不在历史最高 20%，也没有快速下跌。</span></div>';
+  const official = group.officialPb ? `申万官方 ${number(group.officialPb.pb)}` : "申万官方 --";
+  $("#bank-metrics").innerHTML = [
+    ["PB", number(group.pb), `${official} · 区间 ${number(group.pbMin.value)}–${number(group.pbMax.value)}`, ""],
+    ["PB 分位", percentile(group.pbPercentile), `2014 年起 ${percentile(group.pbPercentile2014)}`, ""],
+    ["PB÷ROE", number(group.pbRoe, 1), `全历史分位 ${percentile(group.pbRoePercentile)}`, ""],
+    ["股息率 − 10Y", ppValue(group.spread), `${pctNumber(group.dividendYield, 2)} − ${number(group.y10, 2)}% · 分位 ${percentile(group.spreadPercentile)}`, ""],
+    ["TTM ROE", Number.isFinite(group.roe) ? `${(group.roe * 100).toFixed(1)}%` : "--", `较 1 年前 ${pp(group.roeChange1y)}`, valueClass(group.roeChange1y)],
+    ["近 1 周 / 4 周", percent(group.change1w), `近 4 周 ${percent(group.change4w)}`, valueClass(group.change1w)],
+  ].map(([label, value, note, tone]) => `<div class="metric"><span>${label}</span><strong class="${tone}">${value}</strong><small>${note}</small></div>`).join("");
+
+  const controls = $("#bank-chart-controls");
+  controls.innerHTML = "";
+  bankChartOptions.forEach(([metric, label]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.setAttribute("aria-pressed", String(metric === state.bankChartMetric));
+    button.addEventListener("click", () => {
+      state.bankChartMetric = metric;
+      renderBankDetail();
+    });
+    controls.appendChild(button);
+  });
+  [["2014", "2014 年起"], ["all", "全部历史"]].forEach(([range, label]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.setAttribute("aria-pressed", String(range === state.bankRange));
+    button.addEventListener("click", () => {
+      state.bankRange = range;
+      renderBankDetail();
+    });
+    controls.appendChild(button);
+  });
+  renderBankChart(group);
+
+  $("#bank-members-title").textContent = `${group.name}成分银行`;
+  $("#bank-members-note").textContent = `最新交易日个股口径 · 按流通市值排序 · 仅作分组构成参考`;
+  $("#bank-members-body").innerHTML = group.constituents.map((member) => `
+    <tr><td>${member.code}</td><td>${member.name}</td><td>${number(member.pb)}</td>
+    <td>${Number.isFinite(member.roe) ? `${(member.roe * 100).toFixed(1)}%` : "--"}</td><td>${number(member.pbRoe, 1)}</td><td>${pctNumber(member.dy, 2)}</td></tr>
+  `).join("");
+}
+
+function renderBankCompare() {
+  $("#bank-compare-head").innerHTML = "<tr><th>分组</th><th>PB</th><th>PB分位</th><th>PB分位(2014起)</th><th>PB÷ROE</th><th>PB÷ROE分位</th><th>股息率</th><th>利差</th><th>利差分位</th><th>TTM ROE</th><th>ROE较1年前</th><th>近1周</th><th>近4周</th><th>申万官方PB</th><th>标记</th></tr>";
+  $("#bank-compare-body").innerHTML = bankData().groups.map((group) => `
+    <tr data-bank="${group.id}" class="${group.id === state.selectedBankGroup ? "is-selected" : ""}">
+      <td>${group.name}<br><small>${group.code}</small></td><td>${number(group.pb)}</td><td>${percentile(group.pbPercentile)}</td><td>${percentile(group.pbPercentile2014)}</td>
+      <td>${number(group.pbRoe, 1)}</td><td>${percentile(group.pbRoePercentile)}</td>
+      <td>${pctNumber(group.dividendYield, 2)}</td><td>${ppValue(group.spread)}</td><td>${percentile(group.spreadPercentile)}</td>
+      <td>${Number.isFinite(group.roe) ? `${(group.roe * 100).toFixed(1)}%` : "--"}</td><td class="${valueClass(group.roeChange1y)}">${pp(group.roeChange1y)}</td>
+      <td class="${valueClass(group.change1w)}">${percent(group.change1w)}</td><td class="${valueClass(group.change4w)}">${percent(group.change4w)}</td>
+      <td>${group.officialPb ? number(group.officialPb.pb) : "--"}</td><td>${bankBadges(group)}</td>
+    </tr>
+  `).join("");
+  $$("#bank-compare-body tr[data-bank]").forEach((row) => row.addEventListener("click", () => {
+    state.selectedBankGroup = row.dataset.bank;
+    renderBankDashboard();
+  }));
+}
+
+function renderBankChart(group) {
+  const [metric, label, thresholdKey] = bankChartOptions.find(([key]) => key === state.bankChartMetric);
+  const isRoe = metric === "roe" || metric === "dy";
+  const scale = isRoe ? 100 : 1;
+  const points = group.history
+    .filter((point) => Number.isFinite(point[metric]) && (state.bankRange === "all" || point.date >= "2014-01-01"))
+    .map((point) => ({ date: point.date, value: point[metric] * scale }));
+  const threshold = thresholdKey && Number.isFinite(group[thresholdKey]) ? group[thresholdKey] : null;
+  const svg = $("#bank-chart");
+  const tooltip = $("#bank-chart-tooltip");
+  svg.replaceChildren();
+  tooltip.hidden = true;
+  const digits = metric === "pb" || metric === "dy" || metric === "spread" ? 2 : 1;
+  const unit = isRoe ? "%" : metric === "spread" ? "pp" : "";
+  $("#bank-legend").innerHTML = `<span><i style="background:#b23b32"></i>${group.name} ${label}（周度）</span>${threshold !== null ? `<span><i style="background:#167457"></i>${metric === "spread" ? `全历史 80% 分位 ${number(threshold, digits)}pp（高于此线 = 嫌弃高位）` : `全历史 20% 分位 ${number(threshold, digits)}（低于此线进入低位区）`}</span>` : ""}`;
+  if (points.length < 2) {
+    $("#bank-chart-value").textContent = "该指标暂无足够历史";
+    return;
+  }
+  const width = 980, height = 360, margin = { top: 20, right: 20, bottom: 34, left: 55 };
+  const innerWidth = width - margin.left - margin.right, innerHeight = height - margin.top - margin.bottom;
+  const timestamps = points.map((point) => Date.parse(point.date));
+  const first = timestamps[0], last = timestamps.at(-1);
+  const values = points.map((point) => point.value).concat(threshold !== null ? [threshold] : []);
+  let min = Math.min(...values), max = Math.max(...values);
+  const pad = Math.max((max - min) * 0.08, 0.05); min = metric === "spread" ? min - pad : Math.max(0, min - pad); max += pad;
+  const x = (time) => margin.left + (time - first) / (last - first) * innerWidth;
+  const y = (value) => margin.top + (max - value) / (max - min) * innerHeight;
+  const ns = "http://www.w3.org/2000/svg";
+  const make = (tag, attrs) => { const node = document.createElementNS(ns, tag); Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value)); svg.appendChild(node); return node; };
+  for (let index = 0; index <= 4; index += 1) {
+    const gridY = margin.top + index / 4 * innerHeight;
+    make("line", { x1: margin.left, y1: gridY, x2: width - margin.right, y2: gridY, stroke: "#e3e7e3", "stroke-width": 1 });
+    const text = make("text", { x: margin.left - 9, y: gridY + 4, fill: "#66706a", "font-size": 10, "text-anchor": "end" });
+    text.textContent = (max - index / 4 * (max - min)).toFixed(digits);
+  }
+  [0, .25, .5, .75, 1].forEach((ratio) => {
+    const text = make("text", { x: margin.left + innerWidth * ratio, y: height - 10, fill: "#66706a", "font-size": 10, "text-anchor": "middle" });
+    text.textContent = new Date(first + (last - first) * ratio).toISOString().slice(0, 7);
+  });
+  if (threshold !== null) {
+    make("line", { x1: margin.left, y1: y(threshold), x2: width - margin.right, y2: y(threshold), stroke: "#167457", "stroke-width": 1.2, "stroke-dasharray": "5 4" });
+  }
+  const path = points.map((point, index) => `${index ? "L" : "M"}${x(timestamps[index]).toFixed(2)},${y(point.value).toFixed(2)}`).join(" ");
+  make("path", { d: path, fill: "none", stroke: "#b23b32", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" });
+  const cursor = make("line", { x1: 0, y1: margin.top, x2: 0, y2: height - margin.bottom, stroke: "#98721f", "stroke-width": 1, visibility: "hidden" });
+  const dot = make("circle", { cx: 0, cy: 0, r: 4, fill: "#fff", stroke: "#b23b32", "stroke-width": 2, visibility: "hidden" });
+  const overlay = make("rect", { x: margin.left, y: margin.top, width: innerWidth, height: innerHeight, fill: "transparent" });
+  const latest = points.at(-1);
+  $("#bank-chart-value").textContent = `${latest.date} · ${label} ${number(latest.value, digits)}${unit}`;
+  overlay.addEventListener("pointermove", (event) => {
+    const bounds = svg.getBoundingClientRect();
+    const localX = (event.clientX - bounds.left) / bounds.width * width;
+    const target = first + Math.max(0, Math.min(1, (localX - margin.left) / innerWidth)) * (last - first);
+    let closest = 0;
+    timestamps.forEach((time, index) => { if (Math.abs(time - target) < Math.abs(timestamps[closest] - target)) closest = index; });
+    const point = points[closest];
+    const source = group.history.find((entry) => entry.date === point.date);
+    const cx = x(timestamps[closest]), cy = y(point.value);
+    cursor.setAttribute("x1", cx); cursor.setAttribute("x2", cx); cursor.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", cx); dot.setAttribute("cy", cy); dot.setAttribute("visibility", "visible");
+    tooltip.innerHTML = `<strong>${point.date}</strong><br>${label} ${number(point.value, digits)}${unit}${source ? `<br><small>成分 ${source.n} 家</small>` : ""}`;
+    tooltip.hidden = false;
+    tooltip.style.left = `${Math.min(bounds.width - 130, Math.max(8, cx / width * bounds.width + 10))}px`;
+    tooltip.style.top = `${Math.max(6, cy / height * bounds.height - 52)}px`;
+  });
+  overlay.addEventListener("pointerleave", () => { cursor.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); tooltip.hidden = true; });
+}
+
 async function loadData() {
   const response = await fetch(`../data/dashboard.json?t=${Date.now()}`, { cache: "no-store" });
   if (!response.ok) throw new Error("无法读取静态看板数据，请等待下一次自动构建");
   state.dashboard = await response.json();
   if (state.viewId === "factor") renderFactorDashboard();
   else if (state.viewId === "enhanced") renderEnhancedDashboard();
+  else if (state.viewId === "bank") renderBankDashboard();
   else renderAll();
 }
 
@@ -720,6 +954,10 @@ $$("[data-view]").forEach((button) => button.addEventListener("click", () => {
   }
   if (state.viewId === "enhanced") {
     renderEnhancedDashboard();
+    return;
+  }
+  if (state.viewId === "bank") {
+    renderBankDashboard();
     return;
   }
   state.query = "";
