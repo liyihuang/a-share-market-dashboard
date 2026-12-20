@@ -32,6 +32,9 @@
     <button type="button" data-view="enhanced" aria-selected="false">
       <span>指数增强</span><small>超额收益评价</small>
     </button>
+    <button type="button" data-view="bank" aria-selected="false">
+      <span>银行估值</span><small>PB 与 PB÷ROE 分位</small>
+    </button>
   </nav>
 
   <main>
@@ -199,6 +202,56 @@
       <details class="factor-methodology">
         <summary><span>口径</span><strong>如何阅读这张指数增强榜</strong></summary>
         <p id="enhanced-methodology">--</p>
+      </details>
+    </section>
+
+    <section class="bank-dashboard" id="bank-dashboard" hidden aria-labelledby="bank-title">
+      <header class="factor-intro">
+        <div>
+          <p class="section-kicker" id="bank-source">--</p>
+          <h2 id="bank-title">银行板块估值</h2>
+          <p id="bank-description">分组跟踪国有大行、股份制银行、城商行与农商行：PB 看绝对位置，PB÷ROE 扣除不同 ROE 时代的影响。两者都在历史最低 20% 才算真便宜。</p>
+        </div>
+        <div class="factor-asof"><span>数据日期</span><strong id="bank-asof">--</strong></div>
+      </header>
+
+      <section class="factor-cards bank-cards" id="bank-cards" aria-label="银行分组横向比较"></section>
+
+      <section class="factor-detail" aria-labelledby="bank-detail-title">
+        <header class="detail-heading">
+          <div>
+            <p class="detail-code" id="bank-detail-code">--</p>
+            <h2 id="bank-detail-title">选择分组</h2>
+            <p class="detail-subtitle" id="bank-detail-drivers">--</p>
+          </div>
+          <span class="coverage" id="bank-coverage">--</span>
+        </header>
+        <div class="bank-flags" id="bank-flags"></div>
+        <div class="metric-strip" id="bank-metrics"></div>
+        <div class="chart-toolbar">
+          <div class="segmented compact" id="bank-chart-controls" aria-label="历史曲线指标"></div>
+          <span class="chart-value" id="bank-chart-value">--</span>
+        </div>
+        <div class="factor-chart-frame">
+          <svg id="bank-chart" viewBox="0 0 980 360" role="img" aria-label="银行分组估值历史曲线"></svg>
+          <div class="chart-tooltip" id="bank-chart-tooltip" hidden></div>
+        </div>
+        <div class="factor-legend" id="bank-legend"></div>
+      </section>
+
+      <section class="data-section" aria-labelledby="bank-compare-title">
+        <div class="section-heading"><div><h2 id="bank-compare-title">分组对照</h2><p>分位为当前值在该组全部可比历史中的位置，0% 为历史最便宜。官方 PB 为申万二级指数口径，仅作方向对照。</p></div></div>
+        <div class="table-wrap"><table><thead id="bank-compare-head"></thead><tbody id="bank-compare-body"></tbody></table></div>
+      </section>
+
+      <section class="data-section" aria-labelledby="bank-members-title">
+        <div class="section-heading"><div><h2 id="bank-members-title">成分银行</h2><p id="bank-members-note">--</p></div></div>
+        <div class="table-wrap"><table class="component-table"><thead><tr><th>证券代码</th><th>证券名称</th><th>PB</th><th>TTM ROE</th><th>PB÷ROE</th></tr></thead><tbody id="bank-members-body"></tbody></table></div>
+      </section>
+
+      <details class="factor-methodology">
+        <summary><span>口径</span><strong>如何阅读这张银行估值看板</strong></summary>
+        <p id="bank-methodology">--</p>
       </details>
     </section>
   </main>

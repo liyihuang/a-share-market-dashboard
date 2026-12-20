@@ -25,6 +25,10 @@ SOURCES = {
         ROOT / "enhanced" / "data" / "dashboard-data.js",
         "window.ENHANCED_FUNDS_DATA = ",
     ),
+    "bank": (
+        ROOT / "bank" / "data" / "dashboard-data.js",
+        "window.BANK_VALUATION_DATA = ",
+    ),
 }
 
 
@@ -187,6 +191,13 @@ def load_enhanced() -> dict[str, Any] | None:
     return read_generated_json(enhanced_path, enhanced_prefix)
 
 
+def load_bank() -> dict[str, Any] | None:
+    bank_path, bank_prefix = SOURCES["bank"]
+    if not bank_path.exists():
+        return None
+    return read_generated_json(bank_path, bank_prefix)
+
+
 def build() -> dict[str, Any]:
     market_path, market_prefix = SOURCES["market"]
     industry_path, industry_prefix = SOURCES["industry"]
@@ -199,6 +210,7 @@ def build() -> dict[str, Any]:
         "views": [market, industry],
         "factors": factors,
         "enhanced": load_enhanced(),
+        "bank": load_bank(),
     }
 
 
@@ -212,6 +224,8 @@ def main() -> None:
     counts = ", ".join(f"{view['label']} {len(view['items'])}" for view in dashboard["views"])
     if dashboard["factors"]:
         counts += f", 因子表现 {len(dashboard['factors']['factors'])}"
+    if dashboard["bank"]:
+        counts += f", 银行估值 {len(dashboard['bank']['groups'])}"
     print(f"wrote {OUTPUT}: {counts}")
 
 

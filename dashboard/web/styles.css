@@ -215,3 +215,18 @@ footer { display: flex; justify-content: space-between; gap: 16px; padding: 17px
 .enhanced-name small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
 .enhanced-score { font-weight: 600; }
 #enhanced-rank-body tr:first-child { background: #f7f4ec; }
+
+/* 银行估值 */
+.bank-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.bank-card-badges { display: flex; flex-wrap: wrap; gap: 4px; min-height: 18px; }
+.bank-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 3px; font-size: 10px; font-weight: 600; line-height: 16px; }
+.bank-badge.strong { background: var(--accent); color: #fff; }
+.bank-badge.watch { background: var(--gold-soft); color: var(--gold); }
+.bank-badge.alert { background: var(--down-soft); color: var(--down); }
+.bank-badge.none { background: var(--line-soft); color: var(--muted); font-weight: 400; }
+.bank-flags { display: grid; gap: 6px; margin-top: 14px; }
+.bank-flag { display: flex; align-items: baseline; gap: 8px; color: var(--muted); font-size: 12px; }
+.bank-pct { display: grid; grid-template-columns: 1fr; gap: 3px; }
+.bank-pct-track { position: relative; height: 5px; border-radius: 2px; background: var(--line-soft); }
+.bank-pct-track::before { position: absolute; top: 0; bottom: 0; left: 0; width: 20%; border-radius: 2px 0 0 2px; background: var(--down-soft); content: ""; }
+.bank-pct-dot { position: absolute; top: -2px; width: 3px; height: 9px; margin-left: -1px; background: var(--ink); }
