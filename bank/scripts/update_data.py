@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""更新银行板块估值数据：国有大行 / 股份制银行 / 城商行 / 农商行的 PB 与 PB÷ROE 全历史分位。
+"""更新银行板块估值数据：国有大行 / 股份制银行 / 城商行 / 农商行的 PB、PB÷ROE 与股息率−10Y 利差的全历史分位。
 
 申万 2021 版银行二级指数只有 2021 年之后的官方估值历史，因此本模块用成分银行自行合成：
 
@@ -8,7 +8,10 @@
   可得日按法定披露截止日：一季报 4/30、中报 8/31、三季报 10/31、年报次年 4/30，避免使用未来数据。
 - 个股 ROE：TTM 每股收益 ÷ 每股净资产；TTM EPS = 本期累计 + 上年全年 − 上年同期累计。
 - 组 PB：组合总流通市值 ÷ 组合总净资产（市值加权调和平均）。组 ROE：净资产加权。
-- PB÷ROE：组 PB ÷ 组 ROE，本质是 TTM 市盈率，用来扣除不同 ROE 时代的影响。
+- PE(TTM)：组 PB ÷ 组 ROE，即组合总市值 ÷ 组合 TTM 净利润，用来扣除不同 ROE 时代的影响。
+- 股息率：最近一个完整会计年度的每股现金分红（中期 + 年度）÷ 现价，组内按市值加权（静态口径）。
+  年度分红在次年 4/30 后计入，之后的送转按比例摊薄。
+- 利差：组股息率 − 10 年国债收益率（百分点），分位越高 = 市场越嫌弃；≥80% 标“嫌弃高位”。
 
 数据：新浪财经（实时行情 + 不复权日线）、东方财富财务摘要、申万宏源成分与官方二级指数估值。
 
@@ -22,7 +25,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 import sys
@@ -40,7 +43,7 @@ HISTORY_DIR = DATA_DIR / "history"
 META_PATH = HISTORY_DIR / "meta.json"
 QUOTE_URL = "https://hq.sinajs.cn/list={}"
 OUTPUT_PATH = DATA_DIR / "dashboard-data.js"
-SOURCE = "新浪财经（实时行情与不复权日线）；东方财富（财务摘要）；申万宏源（行业成分与官方估值）"
+SOURCE = "新浪财经（实时行情与不复权日线）；东方财富（财务摘要、分红送配、10 年国债收益率）；申万宏源（行业成分与官方估值）"
 
 GROUPS = [
     ("801782", "big", "国有大行", "利率、险资与汇金资金流、政策"),
@@ -163,6 +166,75 @@ def load_prices(code: str, quote: dict[str, Any] | None) -> pd.DataFrame | None:
         return old
 
 
+PLAN_RANK = {"实施分配": 0, "股东大会决议通过": 1, "董事会决议通过": 2, "预披露": 3}
+
+
+def load_dividends(code: str) -> tuple[pd.Series, pd.Series] | None:
+    """返回（每会计年度每股现金分红，送转事件[除权日 → 1+送转比例]）。口径与研究侧 bank_valuation_tracker.py 一致。"""
+    path = HISTORY_DIR / f"div_{code}.csv"
+    fetched = META.setdefault("dividends", {}).get(code)
+    stale = not path.exists() or fetched is None or date.fromisoformat(fetched) < last_deadline(date.today())
+    if stale and not OFFLINE:
+        try:
+            raw = retry(ak.stock_fhps_detail_em, symbol=code)
+            raw[["报告期", "送转股份-送转总比例", "现金分红-现金分红比例", "除权除息日", "方案进度"]].to_csv(path, index=False)
+            META["dividends"][code] = date.today().isoformat()
+            time.sleep(0.3)
+        except Exception as error:
+            log(f"  dividends fetch failed for {code}: {type(error).__name__}; {'using history' if path.exists() else 'skipped'}")
+    if not path.exists():
+        return None
+    frame = pd.read_csv(path, parse_dates=["报告期", "除权除息日"])
+    frame = frame[~frame["方案进度"].astype(str).str.contains("停止|未通过|取消|否决")]
+    # 同一报告期可能有多条方案记录：取进度最靠后的一条
+    frame = (frame.assign(rank=frame["方案进度"].map(PLAN_RANK).fillna(9))
+             .sort_values(["报告期", "rank"]).drop_duplicates("报告期"))
+    dps = (frame["现金分红-现金分红比例"].fillna(0) / 10).groupby(frame["报告期"].dt.year).sum()
+    bonus_rows = frame[(frame["送转股份-送转总比例"].fillna(0) > 0) & frame["除权除息日"].notna()]
+    bonus = pd.Series(1 + bonus_rows["送转股份-送转总比例"].values / 10, index=bonus_rows["除权除息日"].values).sort_index()
+    return dps, bonus
+
+
+def dps_on(dates: pd.Series, dps: pd.Series, bonus: pd.Series, first_price: pd.Timestamp) -> np.ndarray:
+    """每个交易日可得的静态每股分红：最近一个完整会计年度，次年 4/30 起可得，并按其后的送转摊薄。"""
+    dates = pd.DatetimeIndex(dates)
+    fiscal_year = dates.year - 1 - ((dates.month < 4) | ((dates.month == 4) & (dates.day < 30))).astype(int)
+    values = pd.Series(fiscal_year, index=dates).map(dps)
+    # 会计年度内没有分红记录：上市早于该年度初 → 0；年度中才上市 → 无法判断
+    listed = pd.to_datetime([f"{y}-01-01" for y in fiscal_year]) >= first_price
+    values = values.where(values.notna() | ~listed, 0.0)
+    if len(bonus):
+        cumulative = np.log(bonus).cumsum()
+
+        def factor(points: pd.DatetimeIndex) -> np.ndarray:
+            i = cumulative.index.searchsorted(points, side="right")
+            return np.where(i > 0, cumulative.values[np.maximum(i - 1, 0)], 0.0)
+
+        year_end = pd.to_datetime([f"{y}-12-31" for y in fiscal_year])
+        values = values / np.exp(factor(dates) - factor(year_end))
+    return np.asarray(values, dtype=float)
+
+
+def load_cn10y() -> pd.Series | None:
+    """10 年国债收益率（%），东方财富，增量存档。"""
+    path = HISTORY_DIR / "cn10y.csv"
+    old = pd.read_csv(path, parse_dates=["date"]) if path.exists() else None
+    if not OFFLINE and (old is None or old["date"].max().date() < date.today() - timedelta(days=1)):
+        fetch = getattr(ak, "bond_zh_us_yield_em", None) or ak.bond_zh_us_rate
+        start = "20050101" if old is None else (old["date"].max() - pd.Timedelta(days=10)).strftime("%Y%m%d")
+        try:
+            raw = retry(fetch, start_date=start)
+            new = pd.DataFrame({"date": pd.to_datetime(raw["日期"]), "y10": pd.to_numeric(raw["中国国债收益率10年"], errors="coerce")}).dropna()
+            if not new.empty:
+                old = new if old is None else pd.concat([old[old["date"] < new["date"].min()], new], ignore_index=True)
+                old.to_csv(path, index=False)
+        except Exception as error:
+            log(f"  10Y fetch failed: {type(error).__name__}; {'using history' if old is not None else 'skipped'}")
+    if old is None or old.empty:
+        return None
+    return old.set_index("date")["y10"].sort_index()
+
+
 def last_deadline(today: date) -> date:
     candidates = [date(year, month, day) for year in (today.year - 1, today.year) for month, day in DEADLINES]
     return max(candidate for candidate in candidates if candidate <= today)
@@ -225,10 +297,16 @@ def stock_daily(members: pd.DataFrame) -> pd.DataFrame:
         left["date"] = left["date"].astype("datetime64[ns]")
         merged = pd.merge_asof(left, book, left_on="date", right_on="avail", direction="backward")
         merged = merged.dropna(subset=["每股净资产"])
+        dividends = load_dividends(row.code)
+        if dividends is not None:
+            dps, bonus = dividends
+            merged["dy"] = dps_on(merged["date"], dps, bonus, left["date"].min()) / merged["close"].values
+        else:
+            merged["dy"] = np.nan
         merged["pb"] = merged["close"] / merged["每股净资产"]
         merged["mv"] = merged["close"] * merged["outstanding_share"]
         merged["code"], merged["name"], merged["group"] = row.code, row.name, row.group
-        parts.append(merged[["date", "code", "name", "group", "pb", "roe", "mv"]])
+        parts.append(merged[["date", "code", "name", "group", "pb", "roe", "dy", "mv"]])
     if not parts:
         raise RuntimeError("no bank data available")
     frame = pd.concat(parts, ignore_index=True)
@@ -241,14 +319,28 @@ def group_daily(stocks: pd.DataFrame) -> pd.DataFrame:
     stocks = stocks.copy()
     stocks["book_roe"] = stocks["book"] * stocks["roe"]
     stocks["book_with_roe"] = stocks["book"].where(stocks["roe"].notna())
+    stocks["mv_dy"] = stocks["mv"] * stocks["dy"]
+    stocks["mv_with_dy"] = stocks["mv"].where(stocks["dy"].notna())
     grouped = stocks.groupby(["group", "date"]).agg(
         mv=("mv", "sum"), book=("book", "sum"), book_roe=("book_roe", "sum"),
-        book_with_roe=("book_with_roe", "sum"), n=("code", "size"),
+        book_with_roe=("book_with_roe", "sum"), mv_dy=("mv_dy", "sum"), mv_with_dy=("mv_with_dy", "sum"),
+        n=("code", "size"),
     ).reset_index()
     grouped["pb"] = grouped["mv"] / grouped["book"]
     grouped["roe"] = grouped["book_roe"] / grouped["book_with_roe"].replace(0, np.nan)
     grouped["pbRoe"] = grouped["pb"] / grouped["roe"]
-    return grouped[grouped["n"] >= MIN_MEMBERS][["group", "date", "pb", "roe", "pbRoe", "n"]]
+    grouped["dy"] = grouped["mv_dy"] / grouped["mv_with_dy"].replace(0, np.nan)
+    grouped = grouped[grouped["n"] >= MIN_MEMBERS].sort_values("date")
+    y10 = load_cn10y()
+    if y10 is not None:
+        bond = y10.rename("y10").reset_index()
+        bond["date"] = bond["date"].astype("datetime64[ns]")
+        grouped["date"] = grouped["date"].astype("datetime64[ns]")
+        grouped = pd.merge_asof(grouped, bond, on="date", direction="backward")
+    else:
+        grouped["y10"] = np.nan
+    grouped["spread"] = grouped["dy"] * 100 - grouped["y10"]  # 百分点；越高 = 市场越嫌弃银行
+    return grouped.sort_values(["group", "date"])[["group", "date", "pb", "roe", "pbRoe", "dy", "y10", "spread", "n"]]
 
 
 def percentile_of(series: pd.Series, value: float) -> float | None:
@@ -283,7 +375,8 @@ def weekly_history(series: pd.DataFrame) -> list[dict[str, Any]]:
         weekly = weekly.iloc[:-1]
     weekly = pd.concat([weekly, series.set_index("date").iloc[[-1]]])
     return [
-        {"date": d.date().isoformat(), "pb": rounded(r.pb), "roe": rounded(r.roe), "pbRoe": rounded(r.pbRoe, 3), "n": int(r.n)}
+        {"date": d.date().isoformat(), "pb": rounded(r.pb), "roe": rounded(r.roe), "pbRoe": rounded(r.pbRoe, 3),
+         "dy": rounded(r.dy), "spread": rounded(r.spread, 3), "n": int(r.n)}
         for d, r in weekly.iterrows()
     ]
 
@@ -307,8 +400,13 @@ def build_dashboard(stocks: pd.DataFrame, groups: pd.DataFrame) -> dict[str, Any
         pb_pct = percentile_of(indexed["pb"], current["pb"])
         pb_pct_2014 = percentile_of(indexed.loc["2014":, "pb"], current["pb"])
         pb_roe_pct = percentile_of(indexed["pbRoe"], current["pbRoe"])
+        spread = indexed["spread"].dropna()
+        spread_pct = percentile_of(spread, current["spread"])  # 越高 = 越嫌弃
+        spread_pct_2014 = percentile_of(spread.loc["2014":], current["spread"])
         w1, w4 = change(7), change(28)
         flags = []
+        if spread_pct is not None and spread_pct >= 1 - THRESHOLD:
+            flags.append({"level": "watch", "label": "嫌弃高位", "note": "股息率 − 10 年国债的利差在历史最高 20%"})
         if pb_pct is not None and pb_roe_pct is not None and pb_pct <= THRESHOLD and pb_roe_pct <= THRESHOLD:
             flags.append({"level": "strong", "label": "深入看", "note": "PB 与 PB÷ROE 都在历史最低 20%"})
         elif pb_pct is not None and pb_pct <= THRESHOLD:
@@ -320,7 +418,8 @@ def build_dashboard(stocks: pd.DataFrame, groups: pd.DataFrame) -> dict[str, Any
 
         latest = stocks[(stocks["group"] == group_id) & (stocks["date"] == stocks[stocks["group"] == group_id]["date"].max())]
         members = [
-            {"code": r.code, "name": r.name, "pb": rounded(r.pb, 3), "roe": rounded(r.roe), "pbRoe": rounded(r.pb / r.roe, 2) if r.roe and r.roe > 0 else None}
+            {"code": r.code, "name": r.name, "pb": rounded(r.pb, 3), "roe": rounded(r.roe),
+             "pbRoe": rounded(r.pb / r.roe, 2) if r.roe and r.roe > 0 else None, "dy": rounded(r.dy)}
             for r in latest.sort_values("mv", ascending=False).itertuples(index=False)
         ]
         lo, hi = indexed["pb"].idxmin(), indexed["pb"].idxmax()
@@ -337,6 +436,11 @@ def build_dashboard(stocks: pd.DataFrame, groups: pd.DataFrame) -> dict[str, Any
             "pbRoe": rounded(current["pbRoe"], 2), "pbRoePercentile": rounded(pb_roe_pct, 3),
             "pbThreshold": rounded(indexed["pb"].quantile(THRESHOLD), 3),
             "pbRoeThreshold": rounded(indexed["pbRoe"].dropna().quantile(THRESHOLD), 2),
+            "dividendYield": rounded(current["dy"]), "y10": rounded(current["y10"], 3),
+            "spread": rounded(current["spread"], 3), "spreadPercentile": rounded(spread_pct, 3),
+            "spreadPercentile2014": rounded(spread_pct_2014, 3),
+            "spreadMax": {"value": rounded(spread.max(), 2), "date": spread.idxmax().date().isoformat()} if len(spread) else None,
+            "spreadThreshold": rounded(spread.quantile(1 - THRESHOLD), 2) if len(spread) else None,
             "change1w": w1, "change4w": w4,
             "officialPb": official.get(code),
             "flags": flags,
@@ -351,7 +455,10 @@ def build_dashboard(stocks: pd.DataFrame, groups: pd.DataFrame) -> dict[str, Any
         "groups": output,
         "methodology": (
             "PB = 组合总流通市值 ÷ 组合总净资产，个股每股净资产取最近一期已过法定披露截止日的财报；"
-            "ROE 为 TTM 每股收益 ÷ 每股净资产，组内按净资产加权；PB÷ROE 本质是 TTM 市盈率，用来扣除不同 ROE 时代的影响。"
+            "ROE 为 TTM 每股收益 ÷ 每股净资产，组内按净资产加权；PE(TTM) = PB ÷ ROE，用来扣除不同 ROE 时代的影响。"
+            "股息率为最近一个完整会计年度的每股现金分红（中期 + 年度）÷ 现价，次年 4/30 后计入，之后的送转按比例摊薄，组内按市值加权；"
+            "不用近 365 天按除息日加总，因为大行 2024 年起一年两次分红，滚动窗口会装进三次。"
+            "利差 = 组股息率 − 10 年国债收益率（百分点），衡量市场有多嫌弃银行：利差分位越高越嫌弃，与 PB 分位方向相反。"
             "分位按该组有 3 家以上成分可算的全部历史计算（0% = 历史最便宜），另给 2014 年起的 PB 分位作敏感性对照："
             "全历史包含 2007 年泡沫，PB 分位对起点敏感，PB÷ROE 分位基本不受起点影响。"
             "本页用普通股每股净资产（不含永续债、优先股），PB 一般比申万官方二级指数高 15%–25%，应比较分位与方向而非绝对值。"

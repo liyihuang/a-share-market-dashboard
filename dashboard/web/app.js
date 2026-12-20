@@ -713,8 +713,18 @@ function renderEnhancedDashboard() {
 const bankChartOptions = [
   ["pb", "PB", "pbThreshold"],
   ["pbRoe", "PB÷ROE", "pbRoeThreshold"],
+  ["spread", "股息率−10Y 利差", "spreadThreshold"],
+  ["dy", "股息率", null],
   ["roe", "TTM ROE", null],
 ];
+
+function pctNumber(value, digits = 1) {
+  return Number.isFinite(value) ? `${(value * 100).toFixed(digits)}%` : "--";
+}
+
+function ppValue(value) {
+  return Number.isFinite(value) ? `${value.toFixed(2)}pp` : "--";
+}
 
 function bankData() {
   return state.dashboard.bank;
@@ -734,9 +744,9 @@ function bankBadges(group) {
   return group.flags.map((flag) => `<span class="bank-badge ${flag.level}" title="${flag.note}">${flag.label}</span>`).join("");
 }
 
-function pctTrack(value) {
+function pctTrack(value, high = false) {
   if (!Number.isFinite(value)) return "";
-  return `<span class="bank-pct-track"><span class="bank-pct-dot" style="left:${Math.max(0, Math.min(100, value * 100))}%"></span></span>`;
+  return `<span class="bank-pct-track${high ? " is-high" : ""}"><span class="bank-pct-dot" style="left:${Math.max(0, Math.min(100, value * 100))}%"></span></span>`;
 }
 
 function renderBankDashboard() {
@@ -773,6 +783,7 @@ function renderBankCards() {
       <strong class="factor-card-value">${number(group.pb)}</strong>
       <span class="bank-pct"><span class="factor-card-note">PB 分位 ${percentile(group.pbPercentile)}</span>${pctTrack(group.pbPercentile)}</span>
       <span class="bank-pct"><span class="factor-card-note">PB÷ROE 分位 ${percentile(group.pbRoePercentile)}</span>${pctTrack(group.pbRoePercentile)}</span>
+      <span class="bank-pct"><span class="factor-card-note">利差 ${ppValue(group.spread)} · 分位 ${percentile(group.spreadPercentile)}</span>${pctTrack(group.spreadPercentile, true)}</span>
       <span class="bank-card-badges">${bankBadges(group)}</span>
     `;
     card.addEventListener("click", () => {
@@ -793,12 +804,13 @@ function renderBankDetail() {
   $("#bank-coverage").textContent = `可比历史 ${group.coverageStart} 起（≥3 家成分）`;
   $("#bank-flags").innerHTML = group.flags.length
     ? group.flags.map((flag) => `<div class="bank-flag"><span class="bank-badge ${flag.level}">${flag.label}</span><span>${flag.note}</span></div>`).join("")
-    : '<div class="bank-flag"><span class="bank-badge none">未触发</span><span>PB 与 PB÷ROE 都不在历史最低 20%，也没有快速下跌。</span></div>';
+    : '<div class="bank-flag"><span class="bank-badge none">未触发</span><span>PB 与 PB÷ROE 都不在历史最低 20%，利差不在历史最高 20%，也没有快速下跌。</span></div>';
   const official = group.officialPb ? `申万官方 ${number(group.officialPb.pb)}` : "申万官方 --";
   $("#bank-metrics").innerHTML = [
     ["PB", number(group.pb), `${official} · 区间 ${number(group.pbMin.value)}–${number(group.pbMax.value)}`, ""],
     ["PB 分位", percentile(group.pbPercentile), `2014 年起 ${percentile(group.pbPercentile2014)}`, ""],
     ["PB÷ROE", number(group.pbRoe, 1), `全历史分位 ${percentile(group.pbRoePercentile)}`, ""],
+    ["股息率 − 10Y", ppValue(group.spread), `${pctNumber(group.dividendYield, 2)} − ${number(group.y10, 2)}% · 分位 ${percentile(group.spreadPercentile)}`, ""],
     ["TTM ROE", Number.isFinite(group.roe) ? `${(group.roe * 100).toFixed(1)}%` : "--", `较 1 年前 ${pp(group.roeChange1y)}`, valueClass(group.roeChange1y)],
     ["近 1 周 / 4 周", percent(group.change1w), `近 4 周 ${percent(group.change4w)}`, valueClass(group.change1w)],
   ].map(([label, value, note, tone]) => `<div class="metric"><span>${label}</span><strong class="${tone}">${value}</strong><small>${note}</small></div>`).join("");
@@ -833,16 +845,17 @@ function renderBankDetail() {
   $("#bank-members-note").textContent = `最新交易日个股口径 · 按流通市值排序 · 仅作分组构成参考`;
   $("#bank-members-body").innerHTML = group.constituents.map((member) => `
     <tr><td>${member.code}</td><td>${member.name}</td><td>${number(member.pb)}</td>
-    <td>${Number.isFinite(member.roe) ? `${(member.roe * 100).toFixed(1)}%` : "--"}</td><td>${number(member.pbRoe, 1)}</td></tr>
+    <td>${Number.isFinite(member.roe) ? `${(member.roe * 100).toFixed(1)}%` : "--"}</td><td>${number(member.pbRoe, 1)}</td><td>${pctNumber(member.dy, 2)}</td></tr>
   `).join("");
 }
 
 function renderBankCompare() {
-  $("#bank-compare-head").innerHTML = "<tr><th>分组</th><th>PB</th><th>PB分位</th><th>PB分位(2014起)</th><th>PB÷ROE</th><th>PB÷ROE分位</th><th>TTM ROE</th><th>ROE较1年前</th><th>近1周</th><th>近4周</th><th>申万官方PB</th><th>标记</th></tr>";
+  $("#bank-compare-head").innerHTML = "<tr><th>分组</th><th>PB</th><th>PB分位</th><th>PB分位(2014起)</th><th>PB÷ROE</th><th>PB÷ROE分位</th><th>股息率</th><th>利差</th><th>利差分位</th><th>TTM ROE</th><th>ROE较1年前</th><th>近1周</th><th>近4周</th><th>申万官方PB</th><th>标记</th></tr>";
   $("#bank-compare-body").innerHTML = bankData().groups.map((group) => `
     <tr data-bank="${group.id}" class="${group.id === state.selectedBankGroup ? "is-selected" : ""}">
       <td>${group.name}<br><small>${group.code}</small></td><td>${number(group.pb)}</td><td>${percentile(group.pbPercentile)}</td><td>${percentile(group.pbPercentile2014)}</td>
       <td>${number(group.pbRoe, 1)}</td><td>${percentile(group.pbRoePercentile)}</td>
+      <td>${pctNumber(group.dividendYield, 2)}</td><td>${ppValue(group.spread)}</td><td>${percentile(group.spreadPercentile)}</td>
       <td>${Number.isFinite(group.roe) ? `${(group.roe * 100).toFixed(1)}%` : "--"}</td><td class="${valueClass(group.roeChange1y)}">${pp(group.roeChange1y)}</td>
       <td class="${valueClass(group.change1w)}">${percent(group.change1w)}</td><td class="${valueClass(group.change4w)}">${percent(group.change4w)}</td>
       <td>${group.officialPb ? number(group.officialPb.pb) : "--"}</td><td>${bankBadges(group)}</td>
@@ -856,7 +869,7 @@ function renderBankCompare() {
 
 function renderBankChart(group) {
   const [metric, label, thresholdKey] = bankChartOptions.find(([key]) => key === state.bankChartMetric);
-  const isRoe = metric === "roe";
+  const isRoe = metric === "roe" || metric === "dy";
   const scale = isRoe ? 100 : 1;
   const points = group.history
     .filter((point) => Number.isFinite(point[metric]) && (state.bankRange === "all" || point.date >= "2014-01-01"))
@@ -866,9 +879,9 @@ function renderBankChart(group) {
   const tooltip = $("#bank-chart-tooltip");
   svg.replaceChildren();
   tooltip.hidden = true;
-  const digits = metric === "pb" ? 2 : 1;
-  const unit = isRoe ? "%" : "";
-  $("#bank-legend").innerHTML = `<span><i style="background:#b23b32"></i>${group.name} ${label}（周度）</span>${threshold !== null ? `<span><i style="background:#167457"></i>全历史 20% 分位 ${number(threshold, digits)}（低于此线进入低位区）</span>` : ""}`;
+  const digits = metric === "pb" || metric === "dy" || metric === "spread" ? 2 : 1;
+  const unit = isRoe ? "%" : metric === "spread" ? "pp" : "";
+  $("#bank-legend").innerHTML = `<span><i style="background:#b23b32"></i>${group.name} ${label}（周度）</span>${threshold !== null ? `<span><i style="background:#167457"></i>${metric === "spread" ? `全历史 80% 分位 ${number(threshold, digits)}pp（高于此线 = 嫌弃高位）` : `全历史 20% 分位 ${number(threshold, digits)}（低于此线进入低位区）`}</span>` : ""}`;
   if (points.length < 2) {
     $("#bank-chart-value").textContent = "该指标暂无足够历史";
     return;
@@ -879,7 +892,7 @@ function renderBankChart(group) {
   const first = timestamps[0], last = timestamps.at(-1);
   const values = points.map((point) => point.value).concat(threshold !== null ? [threshold] : []);
   let min = Math.min(...values), max = Math.max(...values);
-  const pad = Math.max((max - min) * 0.08, 0.05); min = Math.max(0, min - pad); max += pad;
+  const pad = Math.max((max - min) * 0.08, 0.05); min = metric === "spread" ? min - pad : Math.max(0, min - pad); max += pad;
   const x = (time) => margin.left + (time - first) / (last - first) * innerWidth;
   const y = (value) => margin.top + (max - value) / (max - min) * innerHeight;
   const ns = "http://www.w3.org/2000/svg";

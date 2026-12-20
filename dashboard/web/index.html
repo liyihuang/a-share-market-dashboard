@@ -33,7 +33,7 @@
       <span>指数增强</span><small>超额收益评价</small>
     </button>
     <button type="button" data-view="bank" aria-selected="false">
-      <span>银行估值</span><small>PB 与 PB÷ROE 分位</small>
+      <span>银行估值</span><small>PB · PB÷ROE · 利差</small>
     </button>
   </nav>
 
@@ -210,7 +210,7 @@
         <div>
           <p class="section-kicker" id="bank-source">--</p>
           <h2 id="bank-title">银行板块估值</h2>
-          <p id="bank-description">分组跟踪国有大行、股份制银行、城商行与农商行：PB 看绝对位置，PB÷ROE 扣除不同 ROE 时代的影响。两者都在历史最低 20% 才算真便宜。</p>
+          <p id="bank-description">分组跟踪国有大行、股份制银行、城商行与农商行：PB 看绝对位置，PB÷ROE 扣除不同 ROE 时代的影响，股息率 − 10 年国债的利差看市场有多嫌弃银行。PB 与 PB÷ROE 都在历史最低 20% 才算真便宜；利差在历史最高 20% 标记“嫌弃高位”。</p>
         </div>
         <div class="factor-asof"><span>数据日期</span><strong id="bank-asof">--</strong></div>
       </header>
@@ -246,7 +246,7 @@
 
       <section class="data-section" aria-labelledby="bank-members-title">
         <div class="section-heading"><div><h2 id="bank-members-title">成分银行</h2><p id="bank-members-note">--</p></div></div>
-        <div class="table-wrap"><table class="component-table"><thead><tr><th>证券代码</th><th>证券名称</th><th>PB</th><th>TTM ROE</th><th>PB÷ROE</th></tr></thead><tbody id="bank-members-body"></tbody></table></div>
+        <div class="table-wrap"><table class="component-table"><thead><tr><th>证券代码</th><th>证券名称</th><th>PB</th><th>TTM ROE</th><th>PB÷ROE</th><th>股息率</th></tr></thead><tbody id="bank-members-body"></tbody></table></div>
       </section>
 
       <details class="factor-methodology">
